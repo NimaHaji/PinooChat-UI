@@ -27,7 +27,6 @@ export function ConversationList() {
             if ((event.metaKey || event.ctrlKey) && event.key === 'k') {
                 event.preventDefault()
                 searchInputRef.current?.focus()
-                console.log('🔍 Search focused via shortcut')
             }
         }
 

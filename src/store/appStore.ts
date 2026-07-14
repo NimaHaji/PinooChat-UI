@@ -313,6 +313,7 @@ export const useAppStore = create<AppState>((set, get) => ({
                         id: item.otherUserId || 'unknown',
                         fullName: item.otherUserName || 'کاربر ناشناس',
                         username: item.otherUserName || 'unknown',
+                        email: item.email || 'unknown',
                         status: 'offline',
                     },
                     lastMessage: item.lastMessage || '',
