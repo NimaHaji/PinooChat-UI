@@ -15,24 +15,22 @@ const copy = {
 }
 
 export function AuthPage({ mode }: { mode: AuthMode }) {
-    // Stateها
+    
     const [showPassword, setShowPassword] = useState(false)
-    const [showConfirmPassword, setShowConfirmPassword] = useState(false) // ✅ اضافه شد
+    const [showConfirmPassword, setShowConfirmPassword] = useState(false) 
     const [loading, setLoading] = useState(false)
     const [sent, setSent] = useState(false)
-    const [error, setError] = useState<string | null>(null) // ✅ اضافه شد
-
-    // گرفتن توابع از استور
-    const { login, register } = useAppStore() // ✅ register اضافه شد
+    const [error, setError] = useState<string | null>(null) 
+    
+    const { login, register } = useAppStore() 
 
     const navigate = useNavigate()
     const location = useLocation()
-
-    // ✅ async اضافه شد
+    
     const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault()
         setLoading(true)
-        setError(null) // ✅ پاک کردن خطای قبلی
+        setError(null) 
 
         try {
             const formData = new FormData(event.currentTarget)
@@ -44,8 +42,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
                 if (!identifier || !password) {
                     throw new Error('لطفاً همه فیلدها را پر کنید')
                 }
-
-                // ✅ درست: فقط identifier و password
+                
                 await login(identifier, password)
 
                 const destination = (location.state as {
@@ -56,8 +53,7 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
             } else if (mode === 'register') {
                 const password = formData.get('password') as string
                 const confirmPassword = formData.get('confirmPassword') as string
-
-                // اعتبارسنجی سمت کلاینت
+                
                 if (password !== confirmPassword) {
                     throw new Error('رمز عبور و تکرار آن مطابقت ندارند')
                 }
@@ -74,20 +70,16 @@ export function AuthPage({ mode }: { mode: AuthMode }) {
                     password: password,
                     mobilePhone: (formData.get('mobilePhone') as string) || undefined,
                 }
-
-                // ✅ register رو صدا می‌زنیم
+                
                 await register(registerData)
                 navigate('/chat')
 
             } else if (mode === 'forgot') {
-                // این رو بعداً پیاده‌سازی میکنیم
                 setSent(true)
             }
 
         } catch (err: any) {
-            console.error('Auth error:', err)
-
-            // نمایش خطا
+            
             if (err.response?.data?.message) {
                 setError(err.response.data.message)
             } else if (err.message) {
