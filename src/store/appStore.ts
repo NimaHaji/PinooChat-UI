@@ -1,10 +1,12 @@
 // store/appStore.ts
-import { create } from 'zustand'
-import { isDemoMode } from '../config/runtime'
-import { currentUser, demoConversations } from '../data/demo'
-import { chatService } from '../services/chat.service'
-import { authService, type RegisterPayload } from '../services/auth.service'
-import type { Conversation, Message, User } from '../types'
+import {create} from 'zustand'
+import {isDemoMode} from '../config/runtime'
+import {currentUser, demoConversations} from '../data/demo'
+import {chatService} from '../services/chat.service'
+import {authService, type RegisterPayload} from '../services/auth.service'
+import {signalRService} from "../services/siganlr.services";
+import type {Conversation, Message, User} from '../types'
+import {Await} from "react-router-dom";
 
 type Theme = 'light' | 'dark'
 
@@ -21,9 +23,12 @@ type AppState = {
     logout: () => Promise<void>
     loadProfile: () => Promise<void>
     loadConversations: () => Promise<void>
-    loadMessages: (conversationId:string) => Promise<void>
+    loadMessages: (conversationId: string) => Promise<void>
     checkAuth: () => Promise<void>
-    
+    connectSignalR: () => Promise<void>  
+    disconnectSignalR: () => void        
+    isSignalRConnected: boolean
+
     setTheme: (theme: Theme) => void
     updateUser: (updates: Partial<User>) => void
     sendMessage: (conversationId: string, content: string) => void
@@ -43,6 +48,140 @@ export const useAppStore = create<AppState>((set, get) => ({
     user: null,
     conversations: [],
     theme: initialTheme(),
+    isSignalRConnected: false,
+
+    connectSignalR: async () => {
+        const user = get().user
+        if (!user?.id) {
+            return
+        }
+        
+        await signalRService.connect(user.id, (message) => {
+            set((state) => ({
+                conversations: state.conversations.map((conv) => {
+                    if (conv.id === message.conversationId) {
+                        const newMessage = {
+                            id: message.id || crypto.randomUUID(),
+                            conversationId: message.conversationId,
+                            senderId: message.senderId,
+                            receiverId: message.receiverId || user.id,
+                            content: message.content,
+                            createdAt: message.timeStamp || new Date().toISOString(),
+                            status: message.status || 'sent',
+                        }
+                        return {
+                            ...conv,
+                            lastMessage: message.content,
+                            lastMessageTime: message.timeStamp || new Date().toISOString(),
+                            messages: [...conv.messages, newMessage],
+                        }
+                    }
+                    return conv
+                }),
+            }))
+        })
+        set({ isSignalRConnected: true })
+    },
+
+    disconnectSignalR: () => {
+        signalRService.disconnect()
+        set({ isSignalRConnected: false })
+    },
+    
+    sendMessage: async (conversationId: string, content: string) => {
+        const user = get().user
+        const conversation = get().conversations.find(c => c.id === conversationId)
+
+        if (!user || !conversation) {
+            return
+        }
+
+        const createdAt = new Date().toISOString()
+        const tempId = crypto.randomUUID()
+        
+        const tempMessage: Message = {
+            id: tempId,
+            conversationId,
+            senderId: user.id,
+            receiverId: conversation.otherUser.id,
+            content,
+            createdAt,
+            status: 'pending',
+        }
+
+        set((state) => ({
+            conversations: state.conversations.map((conv) =>
+                conv.id === conversationId
+                    ? {
+                        ...conv,
+                        lastMessage: content,
+                        lastMessageTime: createdAt,
+                        messages: [...conv.messages, tempMessage],
+                    }
+                    : conv
+            ),
+        }))
+        
+        if (!get().isSignalRConnected) {
+            set((state) => ({
+                conversations: state.conversations.map((conv) =>
+                    conv.id === conversationId
+                        ? {
+                            ...conv,
+                            messages: conv.messages.map((msg) =>
+                                msg.id === tempId
+                                    ? { ...msg, status: 'failed' }
+                                    : msg
+                            ),
+                        }
+                        : conv
+                ),
+            }))
+            return
+        }
+        
+        try {
+            const sent = await signalRService.sendPrivateMessage(
+                conversation.otherUser.id,
+                content
+            )
+
+            if (sent) {
+                set((state) => ({
+                    conversations: state.conversations.map((conv) =>
+                        conv.id === conversationId
+                            ? {
+                                ...conv,
+                                messages: conv.messages.map((msg) =>
+                                    msg.id === tempId
+                                        ? { ...msg, status: 'sent' }
+                                        : msg
+                                ),
+                            }
+                            : conv
+                    ),
+                }))
+            } else {
+                throw new Error('SignalR send failed')
+            }
+        } catch (error) {
+            console.error('Send message failed:', error)
+            set((state) => ({
+                conversations: state.conversations.map((conv) =>
+                    conv.id === conversationId
+                        ? {
+                            ...conv,
+                            messages: conv.messages.map((msg) =>
+                                msg.id === tempId
+                                    ? { ...msg, status: 'failed' }
+                                    : msg
+                            ),
+                        }
+                        : conv
+                ),
+            }))
+        }
+    },
 
     checkAuth: async () => {
         set({ isLoading: true })
@@ -70,7 +209,6 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         try {
             const response = await authService.profile()
-
             let user = response.data
             if (user && user.data && !user.id) {
                 user = user.data
@@ -82,10 +220,9 @@ export const useAppStore = create<AppState>((set, get) => ({
                     isAuthenticated: true,
                     isLoading: false,
                 })
-                
                 await get().loadConversations()
+                await get().connectSignalR()
             } else {
-
                 sessionStorage.removeItem('pinoochat-access-token')
                 set({
                     user: null,
@@ -102,7 +239,8 @@ export const useAppStore = create<AppState>((set, get) => ({
             })
         }
     },
-    
+
+
     login: async (identifier: string, password: string) => {
         set({ isLoading: true, error: null })
 
@@ -117,22 +255,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
 
         try {
-            
             const data = await authService.login({ identifier, password })
-            
             const token = data.accesstoken ?? data.accessToken ?? data.token
             if (token) {
                 sessionStorage.setItem('pinoochat-access-token', token)
             }
 
             const profileResponse = await authService.profile()
-
             let user = profileResponse.data
-            
             if (user && user.data && !user.id) {
                 user = user.data
             }
-            
+
             set({
                 user: user,
                 isAuthenticated: true,
@@ -141,6 +275,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             })
 
             await get().loadConversations()
+            await get().connectSignalR()
 
         } catch (error: any) {
             let errorMessage = 'خطا در ورود به سیستم'
@@ -161,7 +296,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     },
 
     register: async (data: RegisterPayload) => {
-        set({ isLoading: true, error: null })
+        set({isLoading: true, error: null})
 
         if (isDemoMode) {
             set({
@@ -180,7 +315,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
 
         try {
-            const { data: response } = await authService.register(data)
+            const {data: response} = await authService.register(data)
 
             const token = response.accesstoken ?? response.accessToken ?? response.token
             if (token) {
@@ -233,7 +368,10 @@ export const useAppStore = create<AppState>((set, get) => ({
         try {
             await authService.logout()
         } catch (error) {
+            console.error('Logout error:', error)
         } finally {
+            get().disconnectSignalR()
+
             sessionStorage.removeItem('pinoochat-access-token')
             localStorage.removeItem('pinoochat-session')
             set({
@@ -248,7 +386,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     loadProfile: async () => {
         if (isDemoMode) {
-            set({ user: { ...currentUser }, isAuthenticated: true })
+            set({user: {...currentUser}, isAuthenticated: true})
             return
         }
 
@@ -256,17 +394,17 @@ export const useAppStore = create<AppState>((set, get) => ({
             const response = await authService.profile()
 
             let user = response.data
-            
+
             if (user && user.data && !user.id) {
                 user = user.data
             }
-            
+
             if (user && user.id) {
                 set({
                     user: user,
                     isAuthenticated: true,
                 })
-                
+
             } else {
                 set({
                     user: null,
@@ -281,10 +419,10 @@ export const useAppStore = create<AppState>((set, get) => ({
             })
         }
     },
-    
+
     loadConversations: async () => {
         if (isDemoMode) {
-            set({ conversations: createDemoConversations() })
+            set({conversations: createDemoConversations()})
             return
         }
 
@@ -330,10 +468,10 @@ export const useAppStore = create<AppState>((set, get) => ({
                 rawData = []
             }
 
-            set({ conversations })
+            set({conversations})
 
         } catch {
-            set({ conversations: [] })
+            set({conversations: []})
         }
     },
 
@@ -357,7 +495,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             if (!Array.isArray(messages)) {
                 messages = []
             }
-            
+
             const formattedMessages: Message[] = messages.map((msg: any) => ({
                 id: msg.id || msg.messageId || crypto.randomUUID(),
                 conversationId: conversationId,
@@ -367,55 +505,29 @@ export const useAppStore = create<AppState>((set, get) => ({
                 createdAt: msg.createdAt || msg.created_at || new Date().toISOString(),
                 status: msg.status || 'sent',
             }))
-            
+
             set((state) => ({
                 conversations: state.conversations.map((conv) =>
                     conv.id === conversationId
-                        ? { ...conv, messages: formattedMessages }
+                        ? {...conv, messages: formattedMessages}
                         : conv
                 )
             }))
 
-        } catch {}
+        } catch {
+        }
     },
-    
+
     setTheme: (theme) => {
         localStorage.setItem('pinoochat-theme', theme)
-        set({ theme })
+        set({theme})
     },
 
     updateUser: (updates) => {
         set((state) => ({
-            user: state.user ? { ...state.user, ...updates } : null,
+            user: state.user ? {...state.user, ...updates} : null,
         }))
     },
-
-    sendMessage: (conversationId, content) => {
-        const createdAt = new Date().toISOString()
-        const message: Message = {
-            id: crypto.randomUUID(),
-            conversationId,
-            senderId: get().user?.id || '',
-            receiverId: get().conversations.find((item) => item.id === conversationId)?.otherUser?.id || '',
-            content,
-            createdAt,
-            status: 'sent',
-        }
-
-        set((state) => ({
-            conversations: state.conversations.map((conversation) =>
-                conversation.id === conversationId
-                    ? {
-                        ...conversation,
-                        lastMessage: content,
-                        lastMessageTime: createdAt,
-                        messages: [...conversation.messages, message],
-                    }
-                    : conversation,
-            ),
-        }))
-    },
-
     retryMessage: (conversationId, messageId) =>
         set((state) => ({
             conversations: state.conversations.map((conversation) =>
@@ -423,12 +535,12 @@ export const useAppStore = create<AppState>((set, get) => ({
                     ? {
                         ...conversation,
                         messages: conversation.messages.map((message) =>
-                            message.id === messageId ? { ...message, status: 'sent' } : message,
+                            message.id === messageId ? {...message, status: 'sent'} : message,
                         ),
                     }
                     : conversation,
             ),
         })),
 
-    clearError: () => set({ error: null }),
+    clearError: () => set({error: null}),
 }))

@@ -25,19 +25,31 @@ export function ChatPanel() {
     const endRef = useRef<HTMLDivElement>(null)
 
     const conversation = conversations?.find((item) => item.id === conversationId)
-
+    
     useEffect(() => {
-        if (conversationId && conversation) {
+        if (!conversationId || !conversation) return
+
+        const load = async () => {
             if (!conversation.messages || conversation.messages.length === 0) {
                 setLoadingMessages(true)
-                loadMessages(conversationId).finally(() => {
+                try {
+                    await loadMessages(conversationId)
+                } catch (error) {
+                    console.error('Failed to load messages:', error)
+                } finally {
                     setLoadingMessages(false)
-                })
+                }
             }
         }
-    }, [conversationId, conversation?.messages?.length])
+
+        load()
+    }, [conversationId, conversation?.messages?.length, loadMessages])
     
-    useEffect(() => endRef.current?.scrollIntoView({behavior: 'smooth'}), [conversation?.messages.length])
+    useEffect(() => {
+        if (conversation?.messages?.length) {
+            endRef.current?.scrollIntoView({behavior: 'smooth'})
+        }
+    }, [conversation?.messages?.length])
 
     if (!conversation) {
         return (
@@ -48,6 +60,17 @@ export function ChatPanel() {
                 </div>
                 <h2>یک گفت‌وگو را انتخاب کنید</h2>
                 <p>پیام‌هایتان اینجا نمایش داده می‌شوند. از فهرست کناری یک نفر را انتخاب کنید.</p>
+            </section>
+        )
+    }
+    
+    if (loadingMessages) {
+        return (
+            <section className="chat-panel">
+                <div className="loading-messages">
+                    <div className="spinner"/>
+                    <p>در حال بارگذاری پیام‌ها...</p>
+                </div>
             </section>
         )
     }
@@ -71,8 +94,10 @@ export function ChatPanel() {
                 <div className="chat-header-copy">
                     <strong>{conversation.otherUser.fullName}</strong>
                     <span className={conversation.otherUser.status === 'online' ? 'online-text' : ''}>
-            {conversation.otherUser.status === 'online' ? 'آنلاین' : conversation.otherUser.status === 'away' ? 'کمی دور' : 'آخرین بازدید دیروز'}
-          </span>
+                        {conversation.otherUser.status === 'online' ? 'آنلاین' :
+                            conversation.otherUser.status === 'away' ? 'کمی دور' :
+                                'آخرین بازدید دیروز'}
+                    </span>
                 </div>
                 <div className="chat-actions">
                     <button className="icon-button" aria-label="تماس صوتی"><Phone size={19}/></button>
@@ -80,36 +105,40 @@ export function ChatPanel() {
                     <button className="icon-button" aria-label="گزینه‌های بیشتر"><MoreHorizontal size={21}/></button>
                 </div>
             </header>
+
             <div className="message-list">
-                <div className="date-divider"><span>امروز</span></div>
-                {conversation.messages.map((message) => {
-                    const mine = message.senderId === user?.id
-                    return (
-                        <div className={`message-row ${mine ? 'mine' : ''}`} key={message.id}>
-                            {!mine && <Avatar name={conversation.otherUser.fullName} size="sm"/>}
-                            <div className={`message-bubble ${message.status === 'failed' ? 'failed' : ''}`}>
-                                <p>{message.content}</p>
-                                <span>
-                  <time>{formatMessageTime(message.createdAt)}</time>
-                                    {mine && messageStatusIcon(message.status)}
-                </span>
-                                {message.status === 'failed' && (
-                                    <button type="button"
-                                            onClick={() => retryMessage(conversation.id, message.id)}>ارسال
-                                        دوباره</button>
-                                )}
+                <div className="message-wrapper">
+                    <div className="date-divider"><span>امروز</span></div>
+                    {conversation.messages.map((message) => {
+                        const mine = message.senderId === user?.id
+                        return (
+                            <div className={`message-row ${mine ? 'mine' : ''}`} key={message.id}>
+                                {!mine && <Avatar name={conversation.otherUser.fullName} size="sm"/>}
+                                <div className={`message-bubble ${message.status === 'failed' ? 'failed' : ''}`}>
+                                    <p>{message.content}</p>
+                                    <span>
+                                    <time>{formatMessageTime(message.createdAt)}</time>
+                                        {mine && messageStatusIcon(message.status)}
+                                </span>
+                                    {message.status === 'failed' && (
+                                        <button type="button" onClick={() => retryMessage(conversation.id, message.id)}>
+                                            ارسال دوباره
+                                        </button>
+                                    )}
+                                </div>
                             </div>
+                        )
+                    })}
+                    {conversation.otherUser.status === 'online' && (
+                        <div className="typing-row">
+                            <Avatar name={conversation.otherUser.fullName} size="sm"/>
+                            <div className="typing-bubble"><i/><i/><i/></div>
                         </div>
-                    )
-                })}
-                {conversation.otherUser.status === 'online' && (
-                    <div className="typing-row">
-                        <Avatar name={conversation.otherUser.fullName} size="sm"/>
-                        <div className="typing-bubble"><i/><i/><i/></div>
-                    </div>
-                )}
-                <div ref={endRef}/>
+                    )}
+                    <div ref={endRef}/>
+                </div>
             </div>
+
             <form className="composer" onSubmit={handleSubmit}>
                 <button className="icon-button" type="button" aria-label="افزودن فایل"><Paperclip size={20}/></button>
                 <input
