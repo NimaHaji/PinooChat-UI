@@ -606,6 +606,16 @@ input, textarea, select {
     overflow-y: auto;
     background-image: radial-gradient(color-mix(in srgb, var(--primary-color) 10%, transparent) 0.8px, transparent 0.8px);
     background-size: 19px 19px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+}
+
+.messages-wrapper {
+    display: flex;
+    flex-direction: column;
+    min-height: min-content;
+    justify-content: flex-end;
 }
 
 .date-divider {
